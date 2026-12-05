@@ -1,0 +1,22 @@
+{
+  "duplex": {
+    "sources": [{"id":"A","label":"主持 A"},{"id":"B","label":"主持 B"}],
+    "buses": [{"id":"phones","inputs":[{"kind":"source","ref":"A"},{"kind":"source","ref":"B"}]}],
+    "seats": [
+      {"id":"A","source":"A","output_bus":"phones","cue_bus":"phones"},
+      {"id":"B","source":"B","output_bus":"phones","cue_bus":"phones"}
+    ]
+  },
+  "foldback": {
+    "sources": [{"id":"A","label":"主持 A"},{"id":"B","label":"主持 B"}],
+    "buses": [
+      {"id":"return","inputs":[{"kind":"source","ref":"A"}]},
+      {"id":"inner","inputs":[{"kind":"source","ref":"A"},{"kind":"bus","ref":"return"},{"kind":"source","ref":"B"}]},
+      {"id":"outer","inputs":[{"kind":"bus","ref":"inner"}]}
+    ],
+    "seats": [
+      {"id":"A","source":"A","output_bus":"outer","cue_bus":"outer"},
+      {"id":"B","source":"B","output_bus":"outer","cue_bus":"outer"}
+    ]
+  }
+}

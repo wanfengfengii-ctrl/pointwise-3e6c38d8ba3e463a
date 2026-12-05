@@ -1,0 +1,9 @@
+{
+  "route_key": "foldback",
+  "samples": {"A": 100, "B": 80},
+  "frames": [{"frame_id": 20, "cue_bus": "outer"}, {"frame_id": 3, "cue_bus": "inner"}],
+  "choices": {
+    "A": {"mode": "no_self", "cue": -40},
+    "B": {"mode": "normal", "cue": -40}
+  }
+}
