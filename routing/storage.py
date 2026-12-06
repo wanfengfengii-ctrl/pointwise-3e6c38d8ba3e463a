@@ -4,9 +4,10 @@ import sqlite3
 
 
 class BusinessError(Exception):
-    def __init__(self, code: str, message: str, **details):
+    def __init__(self, code: str, message: str, http_status: int | None = None, **details):
         super().__init__(message)
         self.code = code
+        self.http_status = http_status
         self.details = details
 
 

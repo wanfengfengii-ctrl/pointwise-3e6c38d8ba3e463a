@@ -5,6 +5,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 
+from level.checks import get_level_check, open_level_check, return_level_receipt
+from level.schema import initialize_level_tables
+from level.seat import install_offer, level_listen
 from mix.audition import audition
 from monitor.delivery import monitor_get
 from monitor.receipts import initialize_receipts, receipt_get
@@ -19,7 +22,7 @@ from takes.sessions import initialize_takes, open_take
 
 
 MAX_BODY_BYTES = 65536
-ERROR_STATUS = {'invalid': 400, 'not_found': 404, 'waiting': 409, 'frozen': 409}
+ERROR_STATUS = {'invalid': 400, 'not_found': 404, 'waiting': 409, 'frozen': 409, 'conflict': 409}
 
 
 def _fields(body: dict, *names: str) -> list:
@@ -133,14 +136,24 @@ class RehearsalHandler(BaseHTTPRequestHandler):
             with closing(open_database(self.server.database_path)) as database:
                 status, result = operation(database)
         except BusinessError as error:
-            self._response(ERROR_STATUS[error.code], {
+            status = error.http_status or ERROR_STATUS[error.code]
+            self._response(status, {
                 'status': error.code, 'message': str(error), **error.details,
             })
             return
         self._response(status, {'status': 'ok', **result})
 
     def _post(self, database):
-        entry = POST_OPERATIONS.get(self._path())
+        path = self._path()
+        if path == '/level_checks':
+            return open_level_check(database, self._json_body())
+        if path == '/level_return':
+            return return_level_receipt(database, self._json_body())
+        if path == '/level_install':
+            return install_offer(database, self._json_body(), self.server)
+        if path == '/level_listen':
+            return level_listen(database, self._json_body(), self.server)
+        entry = POST_OPERATIONS.get(path)
         if entry is None:
             raise BusinessError('not_found', 'unknown operation')
         status, operation = entry
@@ -158,6 +171,8 @@ class RehearsalHandler(BaseHTTPRequestHandler):
             if base == '/receipt_get':
                 receipt = receipt_get(database, _path_id(segment, 'receipt_id'))
                 return 200, {'receipt': asdict(receipt)}
+            if base == '/level_checks':
+                return get_level_check(database, _path_id(segment, 'check_id'))
         raise BusinessError('not_found', 'unknown operation')
 
     def do_POST(self):
@@ -168,12 +183,16 @@ class RehearsalHandler(BaseHTTPRequestHandler):
 
 
 class RehearsalServer(ThreadingHTTPServer):
-    def __init__(self, database_path: str | Path, port: int):
+    def __init__(self, database_path: str | Path, port: int,
+                 level_seat: str | None = None, level_peer: str | None = None):
         self.database_path = Path(database_path)
+        self.level_seat = level_seat
+        self.level_peer = level_peer
         super().__init__(('127.0.0.1', port), RehearsalHandler)
 
 
-def create_server(database_path: str | Path, port: int = 0) -> RehearsalServer:
+def create_server(database_path: str | Path, port: int = 0,
+                  level_seat: str | None = None, level_peer: str | None = None) -> RehearsalServer:
     with closing(open_database(database_path)) as database:
         initialize_revisions(database)
         initialize_takes(database)
@@ -182,16 +201,29 @@ def create_server(database_path: str | Path, port: int = 0) -> RehearsalServer:
         initialize_receipts(database)
         initialize_snapshots(database)
         initialize_builtin_routes(database)
-    return RehearsalServer(database_path, port)
+        initialize_level_tables(database)
+    return RehearsalServer(database_path, port, level_seat=level_seat, level_peer=level_peer)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description='Run the rehearsal HTTP workbench on loopback')
     parser.add_argument('--db', type=Path, required=True, help='workspace SQLite file')
     parser.add_argument('--port', type=int, default=8765)
+    parser.add_argument(
+        '--level-seat', default=None,
+        help='seat id (frozen route seat id) this level-check workbench receives; mixer nodes omit it',
+    )
+    parser.add_argument(
+        '--level-peer', default=None,
+        help='loopback HTTP URL of the peer seat workbench for coordinated handling',
+    )
     arguments = parser.parse_args()
-    with create_server(arguments.db, arguments.port) as server:
-        print(f'Rehearsal HTTP listening on 127.0.0.1:{server.server_port}', flush=True)
+    with create_server(
+        arguments.db, arguments.port,
+        level_seat=arguments.level_seat, level_peer=arguments.level_peer,
+    ) as server:
+        role = f' level-seat={server.level_seat}' if server.level_seat else ' mixer'
+        print(f'Rehearsal HTTP listening on 127.0.0.1:{server.server_port}{role}', flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
